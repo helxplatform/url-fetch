@@ -1,0 +1,131 @@
+import fetch from 'node-fetch';
+import { open,rename } from 'fs/promises';
+import { Command } from 'commander/esm.mjs';
+import { stat } from 'fs/promises';
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function get(url) {
+  try {
+    const response = await fetch(url);
+    const body = await response.text();
+  
+    return Buffer.from(body,"utf-8");
+  }
+  catch(e) {
+    console.log(`failed to fetch ${url}: ${e}`);
+    return null;
+  }
+}
+
+async function store(buffer,filename) {
+  let handle;
+
+  try {
+    handle = await open(filename,'w');
+
+    await handle.writeFile(buffer);
+  }
+  catch(e) {
+    console.log(`failed to store url in ${filename}: ${e}`);
+  }
+
+  if(handle != null) await handle.close();
+}
+
+async function same(buffer,filename) {
+  let isSame = false;
+  let handle;
+
+  if(buffer == null || filename == null) return false;
+  try {
+    handle = await open(filename,'r');
+
+    let buffer2 = await handle.readFile();
+
+    isSame = buffer.equals(buffer2);
+  }
+  catch(e) {
+    console.log(`failed to compare url with ${filename}: ${e}`);
+  }
+  if(handle != null) await handle.close();
+  return isSame;
+}
+
+async function check(url,filename,previousBuffer) {
+  let buffer = await get(url);
+
+  if(buffer != null) {
+    console.log(`retrived ${url}`);
+
+    if(previousBuffer != null) {
+      if(!await same(previousBuffer,filename)) {
+        let newFilename = filename + '.new';
+  
+        console.log(`storing ${url} in file ${newFilename}`);
+        await store(buffer,newFilename);
+        console.log(`mv ${newFilename} to ${filename}`);
+        await rename(newFilename,filename);
+      }
+    }
+    else {
+      console.log(`storing ${url} in file ${filename}`);
+      await store(buffer,filename);
+    }
+  }
+  return buffer;
+}
+
+async function main(program) {
+  let url = program.args[0];
+  let filename = program.args[1]
+  let options = program.opts();
+  let interval = options.interval;
+
+  if(interval == null && process.env.FETCH_INTERVAL != null) interval = process.env.FETCH_INTERVAL;
+  if(interval == null) interval = 5000;
+  if(url == null && process.env.FETCH_URL != null) url = process.env.FETCH_URL;
+  if(filename == null && process.env.FETCH_FILE != null) filename = process.env.FETCH_FILE;
+
+  console.log(`(${url},${filename},${interval})`);
+
+  if(url != null && filename != null) {
+    let previousBuffer;
+
+    try {
+      let status = await stat(filename);
+
+      if(status.isFile()) {
+        let handle = await open(filename,'r');
+        previousBuffer = await handle.readFile();
+        handle.close();
+      }
+    }
+    catch(e) {
+      if(e.code != 'ENOENT') console.log(`failed to precheck ${filename}: ${e}`);
+    }
+
+    if(previousBuffer != null) console.log(`comparing with pre-existing file ${filename}`);
+    while(true) {
+      let buffer = await check(url,filename,previousBuffer); 
+
+      if(buffer != null) {
+        previousBuffer = buffer;
+        await sleep(interval);
+      }
+      else await sleep(5000);
+    }
+  }
+  else program.help();
+}
+ 
+const program = new Command();
+
+program
+  .option('-i, --interval <interval>', 'interval between checks')
+  .usage('[options] <url> <filename>')
+  .parse(process.argv);
+
+await main(program);

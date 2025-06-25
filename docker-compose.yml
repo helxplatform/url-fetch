@@ -1,0 +1,12 @@
+version: '3.7'
+services:
+  url-fetch:
+    build:
+      context: .
+    image: url-fetch
+    environment:
+       FETCH_URL: https://en.wikipedia.org/wiki/Ethereum
+       FETCH_FILE: /docs/eth.txt
+       FETCH_INTERVAL: 2000
+    volumes:
+      - ./docs:/docs
