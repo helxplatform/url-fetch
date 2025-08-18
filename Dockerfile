@@ -1,5 +1,5 @@
-FROM node:latest
-RUN apt-get update
+FROM node:alpine
+RUN apk update && apk upgrade --no-cache
 
 WORKDIR /app
 COPY app /app
