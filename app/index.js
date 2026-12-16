@@ -2,20 +2,42 @@ import fetch from 'node-fetch';
 import { open,rename } from 'fs/promises';
 import { Command } from 'commander/esm.mjs';
 import { stat } from 'fs/promises';
+import { setTimeout as delay } from 'timers/promises';
 
-function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
+// In a container this runs as process 1, and Linux ignores SIGTERM for process 1
+// unless the program handles it. Aborting (rather than calling process.exit) cuts
+// short a wait or download but lets a file write that has already started finish.
+const shutdown = new AbortController();
+
+for(const name of ['SIGTERM','SIGINT']) {
+  process.once(name, () => {
+    console.log(`received ${name}, shutting down`);
+    shutdown.abort();
+  });
+}
+
+async function sleep(ms) {
+  try {
+    await delay(Number(ms), undefined, { signal: shutdown.signal });
+  }
+  catch(e) {
+    if(!shutdown.signal.aborted) throw e;
+  }
 }
 
 async function get(url) {
   try {
-    const response = await fetch(url);
+    const response = await fetch(url, { signal: shutdown.signal });
     const body = await response.text();
+
+    // fetch only fails on network errors, so an error page has to be rejected here
+    // or it would be saved over the good file.
+    if(!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
   
     return Buffer.from(body,"utf-8");
   }
   catch(e) {
-    console.log(`failed to fetch ${url}: ${e}`);
+    if(!shutdown.signal.aborted) console.log(`failed to fetch ${url}: ${e}`);
     return null;
   }
 }
@@ -61,7 +83,7 @@ async function check(url,filename,previousBuffer) {
     console.log(`retrived ${url}`);
 
     if(previousBuffer != null) {
-      if(!await same(previousBuffer,filename)) {
+      if(!await same(buffer,filename)) {
         let newFilename = filename + '.new';
   
         console.log(`storing ${url} in file ${newFilename}`);
@@ -108,7 +130,7 @@ async function main(program) {
     }
 
     if(previousBuffer != null) console.log(`comparing with pre-existing file ${filename}`);
-    while(true) {
+    while(!shutdown.signal.aborted) {
       let buffer = await check(url,filename,previousBuffer); 
 
       if(buffer != null) {
