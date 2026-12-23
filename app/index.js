@@ -80,7 +80,7 @@ async function check(url,filename,previousBuffer) {
   let buffer = await get(url);
 
   if(buffer != null) {
-    console.log(`retrived ${url}`);
+    console.log(`retrieved ${url}`);
 
     if(previousBuffer != null) {
       if(!await same(buffer,filename)) {
